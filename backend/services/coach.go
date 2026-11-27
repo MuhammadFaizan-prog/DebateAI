@@ -113,12 +113,12 @@ Provide ONLY the JSON output without additional text or markdown formatting.`,
 	return evaluation, nil
 }
 
-// UpdateUserPoints increments the user's total points in the database
-func UpdateUserPoints(userID interface{} , points int) error {// added inteface type so that it can handle both primitive.ObjectID and string 
+// UpdateUserPoints adds coach points to the user's profile score.
+func UpdateUserPoints(userID interface{}, points int) error {
 	_, err := db.MongoDatabase.Collection("users").UpdateOne(
 		context.Background(),
 		bson.M{"_id": userID},
-		bson.M{"$inc": bson.M{"total_points": points}},
+		bson.M{"$inc": bson.M{"score": points}},
 	)
 	return err
 }
