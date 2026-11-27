@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "../components/ui/button";
 import { ConfirmationDialog } from "../components/ui/confirmation-dialog";
@@ -390,6 +390,10 @@ const DebateRoom: React.FC = () => {
   const botTurnRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const listeningRequested = useRef(false);
+  const recognitionRunning = useRef(false);
+  const recognitionStopping = useRef(false);
+  const restartTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const bot = debateData
     ? allBots.find((b) => b.name === debateData.botName) || allBots[0]
@@ -421,6 +425,7 @@ const DebateRoom: React.FC = () => {
         await concedeDebate(debateData.debateId, state.messages);
       }
 
+      stopRecognition();
       setState((prev) => ({ ...prev, isDebateEnded: true }));
       setPopup({
         show: true,
@@ -438,7 +443,20 @@ const DebateRoom: React.FC = () => {
     }
   };
 
-  // Initialize SpeechRecognition
+  const startSpeechSession = useCallback(() => {
+    const recognition = recognitionRef.current;
+    if (!recognition || !listeningRequested.current || recognitionRunning.current) return;
+
+    try {
+      recognition.start();
+      recognitionRunning.current = true;
+    } catch (error) {
+      listeningRequested.current = false;
+      setIsRecognizing(false);
+      console.error("Could not start speech recognition:", error);
+    }
+  }, []);
+
   useEffect(() => {
     if ("SpeechRecognition" in window || "webkitSpeechRecognition" in window) {
       const SpeechRecognition =
@@ -472,34 +490,61 @@ const DebateRoom: React.FC = () => {
           }
         };
 
-        recognitionRef.current.onend = () => setIsRecognizing(false);
+        recognitionRef.current.onend = () => {
+          recognitionRunning.current = false;
+          recognitionStopping.current = false;
+          setInterimInput("");
+          if (listeningRequested.current) {
+            clearTimeout(restartTimer.current);
+            restartTimer.current = setTimeout(startSpeechSession, 200);
+          }
+        };
         recognitionRef.current.onerror = (event: Event) => {
           const errorEvent = event as Event & { error?: string };
+          if (errorEvent.error === "no-speech" ||
+              (errorEvent.error === "aborted" && recognitionStopping.current)) return;
+
           console.error("Speech recognition error:", errorEvent.error ?? event);
+          listeningRequested.current = false;
+          clearTimeout(restartTimer.current);
           setIsRecognizing(false);
         };
       }
     }
 
+    const recognition = recognitionRef.current;
     return () => {
-      if (recognitionRef.current) recognitionRef.current.stop();
+      listeningRequested.current = false;
+      clearTimeout(restartTimer.current);
+      if (recognition) {
+        recognition.onend = null;
+        recognition.onerror = null;
+        recognition.onresult = null;
+        if (recognitionRunning.current && !recognitionStopping.current) recognition.stop();
+      }
+      recognitionRef.current = null;
+      recognitionRunning.current = false;
+      recognitionStopping.current = false;
     };
-  }, []);
+  }, [startSpeechSession]);
 
-  // Start/Stop Speech Recognition
   const startRecognition = () => {
-    if (recognitionRef.current && !isRecognizing) {
-      recognitionRef.current.start();
-      setIsRecognizing(true);
-    }
+    if (!recognitionRef.current || listeningRequested.current) return;
+
+    listeningRequested.current = true;
+    setIsRecognizing(true);
+    startSpeechSession();
   };
 
-  const stopRecognition = () => {
-    if (recognitionRef.current && isRecognizing) {
-      recognitionRef.current.stop();
-      setIsRecognizing(false);
+  const stopRecognition = useCallback(() => {
+    listeningRequested.current = false;
+    clearTimeout(restartTimer.current);
+    setIsRecognizing(false);
+    if (recognitionRunning.current && !recognitionStopping.current) {
+      recognitionStopping.current = true;
+      recognitionRef.current?.stop();
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (!debateKey) return;
@@ -561,7 +606,7 @@ const DebateRoom: React.FC = () => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [state.timer, state.isDebateEnded, state.isBotTurn, isRecognizing]);
+  }, [state.timer, state.isDebateEnded, state.isBotTurn, isRecognizing, stopRecognition]);
 
   useEffect(() => {
     if (state.isBotTurn && !state.isDebateEnded && !botTurnRef.current) {
