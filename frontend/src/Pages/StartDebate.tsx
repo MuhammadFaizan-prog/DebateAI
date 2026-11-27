@@ -14,8 +14,13 @@ const StartDebate = () => {
   const authContext = useContext(AuthContext);
   const [showPopup, setShowPopup] = useState(false);
 
+  if (!authContext) {
+    throw new Error("StartDebate must be used within an AuthProvider");
+  }
+  const { isAuthenticated } = authContext;
+
   const handlePlayDebateClick = () => {
-    if (authContext?.isAuthenticated) {
+    if (isAuthenticated) {
       setShowPopup(true);
     } else {
       navigate("/auth", { state: { isSignUp: false } });
@@ -23,7 +28,7 @@ const StartDebate = () => {
   };
 
   const handlePlayBotClick = () => {
-    if (authContext?.isAuthenticated) {
+    if (isAuthenticated) {
       navigate("/bot-selection");
     } else {
       navigate("/auth", { state: { isSignUp: false } });
